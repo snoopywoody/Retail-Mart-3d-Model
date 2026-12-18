@@ -47,9 +47,9 @@ export const BRANDS = {
 export const TOUR_STOPS = {
   entry:    { pos: [17, 5.2, 7.5],    look: [17, 3.5, -10],  toast: 'Stop 1: 6 ft Entry & 200 sq ft Decompression Zone' },
   fresh:    { pos: [18.5, 5.4, -9.5], look: [25.5, 3, -15],  toast: 'Stop 2: F1–F2 Fresh Produce — 62% Visit Trigger' },
-  staples:  { pos: [5.4, 4.8, -13],   look: [1, 3.2, -21],   toast: 'Stop 3: S1 Staples — Mohalla Select vs National Brands' },
-  cold:     { pos: [13, 5.2, -23.5],  look: [13, 3.5, -32.5],toast: 'Stop 4: C1–C5 Cold Wall — Back-Wall Daily Milk Magnet' },
-  billing:  { pos: [11.5, 5.4, -11],  look: [5.5, 3.2, -6],  toast: 'Stop 5: A1 Dual POS + A4 Rider Dispatch' },
+  staples:  { pos: [4.1, 4.8, -14.0], look: [1.0, 3.2, -21], toast: 'Stop 3: S1 Staples — Mohalla Select vs National Brands' },
+  cold:     { pos: [13.0, 5.0, -28.6],look: [13, 3.5, -32.8],toast: 'Stop 4: C1–C5 Cold Wall — Back-Wall Daily Milk Magnet' },
+  billing:  { pos: [11.8, 5.2, -10.2],look: [5.5, 3.0, -6],  toast: 'Stop 5: A1 Dual POS + A4 Rider Dispatch' },
   overview: { pos: [38, 34, 15],      look: [15, 1.5, -19],  toast: "Bird's-Eye Architectural Overview (1,200 sq ft)" }
 };
 
