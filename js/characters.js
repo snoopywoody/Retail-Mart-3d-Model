@@ -2,12 +2,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
-// Verified GitHub CDN rigged models with native Idle / Walk / Run clips.
-// Replace any URL below with './models/your_avatar.glb' after exporting from kblood/CharacterCreator or Mixamo!
-const MODEL_URLS = {
-  primary:   'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r160/examples/models/gltf/Xbot.glb',
-  secondary: 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r160/examples/models/gltf/Soldier.glb'
-};
+// Automatically loads your custom clothed humans from ./models/ first.
+// Falls back to properly scaled Xbot.glb (no armored Soldier) if ./models/ is empty.
+const CDN_FALLBACK = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r160/examples/models/gltf/Xbot.glb';
 
 export function createCharacterSystem(scene, showToast) {
   const loader = new GLTFLoader();
@@ -15,15 +12,17 @@ export function createCharacterSystem(scene, showToast) {
   const npcs = [];
   let playerActor = null;
 
-  // Soft contact shadow under every character's feet
-  const shC = document.createElement('canvas'); shC.width = 128; shC.height = 128;
-  const sCtx = shC.getContext('2d'), sg = sCtx.createRadialGradient(64, 64, 8, 64, 64, 60);
-  sg.addColorStop(0, 'rgba(0,0,0,0.45)'); sg.addColorStop(1, 'rgba(0,0,0,0)');
-  sCtx.fillStyle = sg; sCtx.fillRect(0, 0, 128, 128);
+  const shC = document.createElement('canvas');
+  shC.width = 128; shC.height = 128;
+  const sCtx = shC.getContext('2d');
+  const sg = sCtx.createRadialGradient(64, 64, 8, 64, 64, 60);
+  sg.addColorStop(0, 'rgba(0,0,0,0.42)');
+  sg.addColorStop(1, 'rgba(0,0,0,0)');
+  sCtx.fillStyle = sg;
+  sCtx.fillRect(0, 0, 128, 128);
   const footShadowMat = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(shC), transparent: true, depthWrite: false });
   const basketMat = new THREE.MeshStandardMaterial({ color: 0x1F5C3A, roughness: 0.5 });
 
-  // Detect Idle / Walk / Run clips regardless of capitalization (Mixamo / CharacterCreator / Three.js)
   function findClip(clips, keywords) {
     if (!clips || !clips.length) return null;
     for (const kw of keywords) {
@@ -33,41 +32,55 @@ export function createCharacterSystem(scene, showToast) {
     return clips[0];
   }
 
+  // Bug-proof height measurement using live bone world Y positions (immune to SkinnedMesh Box3 glitches)
+  function measureRigVerticalSpan(model) {
+    const bones = [];
+    model.traverse(n => { if (n.isBone) bones.push(n); });
+    if (bones.length >= 4) {
+      const v = new THREE.Vector3();
+      let minY = Infinity, maxY = -Infinity;
+      for (const b of bones) {
+        b.getWorldPosition(v);
+        if (v.y < minY) minY = v.y;
+        if (v.y > maxY) maxY = v.y;
+      }
+      const span = maxY - minY;
+      if (span > 0.1) {
+        return { minY, height: span * 1.06, usedBones: true };
+      }
+    }
+    const box = new THREE.Box3().setFromObject(model);
+    const h = box.max.y - box.min.y;
+    return { minY: box.min.y, height: h > 0.1 ? h : 1.75, usedBones: false };
+  }
+
   function createActorFromGLTF(gltf, opts = {}) {
-    const { targetHeight = 5.6, facingOffset = 0, tintHex = null, hasBasket = false } = opts;
+    const { targetHeight = 5.5, facingOffset = 0, tintHex = null, hasBasket = false } = opts;
     const root = new THREE.Group();
-    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 1.9), footShadowMat);
-    shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.02;
+    scene.add(root);
+
+    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 1.8), footShadowMat);
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.y = 0.02;
     root.add(shadow);
 
     const model = SkeletonUtils.clone(gltf.scene);
-    const box = new THREE.Box3().setFromObject(model);
-    const h = box.max.y - box.min.y;
-    const sc = h > 0.01 ? targetHeight / h : 1;
-    model.scale.setScalar(sc);
-    model.position.y = -box.min.y * sc;
     model.rotation.y = facingOffset;
+    root.add(model);
 
     model.traverse(node => {
       if (node.isMesh) {
         node.castShadow = true;
         node.receiveShadow = true;
+        node.frustumCulled = false;
         if (tintHex && node.material && node.material.color) {
           node.material = node.material.clone();
-          node.material.color.lerp(new THREE.Color(tintHex), 0.45);
+          node.material.color.lerp(new THREE.Color(tintHex), 0.55);
         }
       }
     });
-    root.add(model);
 
-    let basket = null;
-    if (hasBasket) {
-      basket = new THREE.Group();
-      basket.position.set(0.75, 2.5, 0.45);
-      basket.add(new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.52, 0.95), basketMat));
-      root.add(basket);
-    }
-
+    // Bind mixer & evaluate 1 idle frame BEFORE measuring so skeleton world matrices are exact
     const mixer = new THREE.AnimationMixer(model);
     mixers.push(mixer);
 
@@ -81,7 +94,30 @@ export function createCharacterSystem(scene, showToast) {
       run:  runClip  ? mixer.clipAction(runClip)  : null
     };
 
-    let currentState = null;
+    if (actions.idle) actions.idle.play();
+    mixer.update(0.016);
+    root.updateMatrixWorld(true);
+
+    // Measure & apply safe uniform scale (preserves any existing internal GLB scale)
+    const first = measureRigVerticalSpan(model);
+    const sc = THREE.MathUtils.clamp(targetHeight / first.height, 0.01, 10);
+    model.scale.multiplyScalar(sc);
+
+    // Re-measure after scaling to plant shoes cleanly at y = 0
+    root.updateMatrixWorld(true);
+    const second = measureRigVerticalSpan(model);
+    const footClearance = second.usedBones ? 0.10 : 0.0;
+    model.position.y -= (second.minY - footClearance);
+
+    let basket = null;
+    if (hasBasket) {
+      basket = new THREE.Group();
+      basket.position.set(0.68, 2.35, 0.42);
+      basket.add(new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.52, 0.95), basketMat));
+      root.add(basket);
+    }
+
+    let currentState = 'idle';
     function setState(state) {
       if (state === currentState) return;
       const next = actions[state] || actions.idle;
@@ -91,55 +127,52 @@ export function createCharacterSystem(scene, showToast) {
       next.reset().setEffectiveTimeScale(1).setEffectiveWeight(1).fadeIn(0.22).play();
       currentState = state;
     }
-    setState('idle');
 
-    scene.add(root);
     return { root, model, mixer, basket, setState };
   }
 
-  async function loadGLTF(url) {
+  function loadGLTF(url) {
     return new Promise((resolve, reject) => loader.load(url, resolve, undefined, reject));
   }
 
-  async function tryLoadLocalOrCDN(localPath, fallbackUrl, defaultFacing) {
+  async function loadLocalOrCDN(localPath) {
     try {
-      const local = await loadGLTF(localPath);
-      return { gltf: local, facingOffset: 0 };
+      const gltf = await loadGLTF(localPath);
+      return { gltf, isLocal: true };
     } catch {
-      const remote = await loadGLTF(fallbackUrl);
-      return { gltf: remote, facingOffset: defaultFacing };
+      const gltf = await loadGLTF(CDN_FALLBACK);
+      return { gltf, isLocal: false };
     }
   }
 
   async function loadAllCharacters() {
-    showToast('Loading rigged 3D characters...');
-    const [primaryPack, secondaryPack] = await Promise.all([
-      tryLoadLocalOrCDN('./models/shopper.glb', MODEL_URLS.primary, 0),
-      tryLoadLocalOrCDN('./models/player.glb',  MODEL_URLS.secondary, Math.PI)
+    showToast('Loading 3D characters...');
+    const [playerPack, shopperPack, cashierPack] = await Promise.all([
+      loadLocalOrCDN('./models/player.glb'),
+      loadLocalOrCDN('./models/shopper.glb'),
+      loadLocalOrCDN('./models/cashier.glb')
     ]);
 
-    // Playable Shopper
-    playerActor = createActorFromGLTF(secondaryPack.gltf, {
-      targetHeight: 5.65,
-      facingOffset: secondaryPack.facingOffset,
+    playerActor = createActorFromGLTF(playerPack.gltf, {
+      targetHeight: 5.6,
+      tintHex: playerPack.isLocal ? null : '#2d5a7b',
       hasBasket: true
     });
 
-    // Store Cast (2 Cashiers, 1 Fresh Associate, 1 Rider, 4 Roaming Shoppers)
     const loopPath = [
       [17, -4.5], [25.25, -9], [25.25, -28.8], [10.75, -29.2],
       [10.75, -10.5], [3.75, -10.5], [3.75, -28.8], [17.75, -28.8], [17.75, -10], [8.5, -8.8]
     ];
 
     const npcConfigs = [
-      { name: 'Cashier · POS 1',         x: 3.6,  z: -4.1,  rotY: Math.PI,      tint: '#1F5C3A', pack: primaryPack,   lines: ['Express counter open for 8 items or fewer.', 'Mohalla Parivar Club gives 3% instant savings!'] },
-      { name: 'Cashier · WhatsApp Desk', x: 7.2,  z: -4.1,  rotY: Math.PI,      tint: '#1F5C3A', pack: primaryPack,   lines: ['WhatsApp order for Wing C packed and waiting at A4.', 'Same store price online and in-store.'] },
-      { name: 'Fresh Associate · F3',    x: 26.8, z: -25.6, rotY: -Math.PI / 2, tint: '#2e7d32', pack: primaryPack,   lines: ['6:30 am mandi batch — fresh palak & Ratnagiri Alphonso!', 'We weigh produce right here to keep billing fast.'] },
-      { name: 'Delivery Rider · A4',     x: 11.5, z: -2.6,  rotY: 0,            tint: '#d4a853', pack: secondaryPack, waypoints: [[11.5,-2.6],[16.8,-1.5],[16.8,5.2],[11.5,5.2],[16.8,-1.5]], lines: ['Collecting packed bags from A4 without entering aisles.', '45-minute WhatsApp delivery across Kandivali.'] },
-      { name: 'Shopper · Fresh Zone',    start: 1, tint: '#d97706', pack: primaryPack,   hasBasket: true, lines: ['Alphonso mangoes look fresh — way better picking in person!'] },
-      { name: 'Shopper · Cold Wall',     start: 3, tint: '#2563eb', pack: secondaryPack, hasBasket: true, lines: ['Milk and warm ladi pav right beside each other — smart layout.'] },
-      { name: 'Shopper · Staples Wall',  start: 5, tint: '#c96f4a', pack: primaryPack,   hasBasket: true, lines: ['Mohalla Select dal is ₹30 cheaper right beside the national brand.'] },
-      { name: 'Shopper · Aisle 2',       start: 7, tint: '#7c3aed', pack: primaryPack,   hasBasket: true, lines: ['4.5 ft aisles feel spacious even with shopping baskets.'] }
+      { name: 'Cashier · POS 1',         x: 3.6,  z: -4.1,  rotY: Math.PI,      tint: '#1F5C3A', pack: cashierPack, lines: ['Express counter open for 8 items or fewer.', 'Mohalla Parivar Club gives 3% instant savings!'] },
+      { name: 'Cashier · WhatsApp Desk', x: 7.2,  z: -4.1,  rotY: Math.PI,      tint: '#1F5C3A', pack: cashierPack, lines: ['WhatsApp order for Wing C packed and waiting at A4.', 'Same store price online and in-store.'] },
+      { name: 'Fresh Associate · F3',    x: 26.8, z: -25.6, rotY: -Math.PI / 2, tint: '#2e7d32', pack: cashierPack, lines: ['6:30 am mandi batch — fresh palak & Ratnagiri Alphonso!', 'We weigh produce right here to keep billing fast.'] },
+      { name: 'Delivery Rider · A4',     x: 11.5, z: -2.6,  rotY: 0,            tint: '#d4a853', pack: shopperPack, waypoints: [[11.5, -2.6], [16.8, -1.5], [16.8, 5.2], [11.5, 5.2], [16.8, -1.5]], lines: ['Collecting packed bags from A4 without entering aisles.', '45-minute WhatsApp delivery across Kandivali.'] },
+      { name: 'Shopper · Fresh Zone',    start: 1, tint: '#b45309', pack: shopperPack, hasBasket: true, lines: ['Alphonso mangoes look fresh — way better picking in person!'] },
+      { name: 'Shopper · Cold Wall',     start: 3, tint: '#1d4ed8', pack: shopperPack, hasBasket: true, lines: ['Milk and warm ladi pav right beside each other — smart layout.'] },
+      { name: 'Shopper · Staples Wall',  start: 5, tint: '#9f1239', pack: shopperPack, hasBasket: true, lines: ['Mohalla Select dal is ₹30 cheaper right beside the national brand.'] },
+      { name: 'Shopper · Aisle 2',       start: 7, tint: '#6d28d9', pack: shopperPack, hasBasket: true, lines: ['4.5 ft aisles feel spacious even with shopping baskets.'] }
     ];
 
     npcConfigs.forEach(cfg => {
@@ -151,8 +184,7 @@ export function createCharacterSystem(scene, showToast) {
       }
       const actor = createActorFromGLTF(cfg.pack.gltf, {
         targetHeight: 5.45,
-        facingOffset: cfg.pack.facingOffset,
-        tintHex: cfg.tint,
+        tintHex: cfg.pack.isLocal ? null : cfg.tint,
         hasBasket: !!cfg.hasBasket
       });
       actor.root.position.set(startX, 0, startZ);
@@ -164,7 +196,7 @@ export function createCharacterSystem(scene, showToast) {
       });
     });
 
-    showToast('Rigged 3D Characters Ready!');
+    showToast(shopperPack.isLocal ? 'Custom Clothed Humans Loaded!' : 'Characters Scaled & Ready (Add models/*.glb for custom humans)');
   }
 
   function swapPlayerGLB(file) {
@@ -172,7 +204,7 @@ export function createCharacterSystem(scene, showToast) {
     loader.load(url, gltf => {
       const oldPos = playerActor ? playerActor.root.position.clone() : new THREE.Vector3(17, 0, -2.8);
       if (playerActor) scene.remove(playerActor.root);
-      playerActor = createActorFromGLTF(gltf, { targetHeight: 5.65, facingOffset: 0, hasBasket: true });
+      playerActor = createActorFromGLTF(gltf, { targetHeight: 5.6, hasBasket: true });
       playerActor.root.position.copy(oldPos);
       showToast('Custom .GLB Character Loaded!');
       URL.revokeObjectURL(url);
