@@ -1,146 +1,282 @@
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { BRANDS } from './data.js';
 
-export function createProductSystem(scene, renderer, onAddToCart, showToast) {
-  const brandMatCache = {};
-  const capMatCache = {};
-  const interactiveProducts = [];
-  const gltfLoader = new GLTFLoader();
+const BOTTLE_BODY_COLORS = {
+  fortune:  0xf4c430, saffola:  0xe5b828, kissan:   0xb91c1c,
+  coke:     0x1b0b07, thumsup:  0x140805, sprite:   0x16a34a,
+  maaza:    0xf59e0b, bisleri:  0xbae6fd, nescafe:  0x2c140c,
+  nutella:  0x3b1d12, amulghee: 0xeab308, quaker:   0x1e3a8a,
+  dove:     0xf8fafc
+};
 
-  const foilSilverMat = new THREE.MeshStandardMaterial({ color: 0xdbe2ea, roughness: 0.22, metalness: 0.85 });
+export function createProductSystem(scene, renderer, onAddToCart, showToast) {
+  const labelMatCache = {};
+  const sideMatCache = {};
+  const capMatCache = {};
+  const bodyMatCache = {};
+  const boxMatArrayCache = {};
+  const interactiveProducts = [];
+  const pendingByBatch = new Map();
+  const gltfLoader = new GLTFLoader();
+  const texLoader = new THREE.TextureLoader();
+
+  const foilSilverMat = new THREE.MeshStandardMaterial({ color: 0xdbe2ea, roughness: 0.25, metalness: 0.8 });
   const freshStemMat = new THREE.MeshStandardMaterial({ color: 0x2e6b38, roughness: 0.7 });
 
   function getCapMat(hex) {
-    if (!capMatCache[hex]) capMatCache[hex] = new THREE.MeshStandardMaterial({ color: hex, roughness: 0.28, metalness: 0.15 });
+    if (!capMatCache[hex]) capMatCache[hex] = new THREE.MeshStandardMaterial({ color: hex, roughness: 0.32, metalness: 0.12 });
     return capMatCache[hex];
   }
+  function getSideMat(hex) {
+    if (!sideMatCache[hex]) sideMatCache[hex] = new THREE.MeshStandardMaterial({ color: hex, roughness: 0.48, metalness: 0.04 });
+    return sideMatCache[hex];
+  }
+  function getBottleBodyMat(key) {
+    if (bodyMatCache[key]) return bodyMatCache[key];
+    const col = BOTTLE_BODY_COLORS[key] ?? 0xdbeafe;
+    bodyMatCache[key] = new THREE.MeshStandardMaterial({ color: col, roughness: 0.20, metalness: 0.12 });
+    return bodyMatCache[key];
+  }
 
-  function getBrandMat(key, shiny = false) {
-    const ck = key + (shiny ? '_s' : '');
-    if (brandMatCache[ck]) return brandMatCache[ck];
+  // Crisp 256×256 retail packshot generator + automatic real photo override from ./images/products/<key>.jpg
+  function getPackMat(key) {
+    if (labelMatCache[key]) return labelMatCache[key];
     const b = BRANDS[key] || BRANDS.mohalla;
-    const c = document.createElement('canvas'); c.width = 512; c.height = 512;
+    const c = document.createElement('canvas');
+    c.width = 256; c.height = 256;
     const ctx = c.getContext('2d');
 
-    ctx.fillStyle = b.bg; ctx.fillRect(0, 0, 512, 512);
-    const gloss = ctx.createLinearGradient(0, 0, 512, 0);
-    gloss.addColorStop(0, 'rgba(255,255,255,0)');
-    gloss.addColorStop(0.28, 'rgba(255,255,255,0.16)');
-    gloss.addColorStop(1, 'rgba(0,0,0,0.18)');
-    ctx.fillStyle = gloss; ctx.fillRect(0, 0, 512, 512);
+    ctx.fillStyle = b.bg; ctx.fillRect(0, 0, 256, 256);
+    ctx.fillStyle = 'rgba(0,0,0,0.12)'; ctx.fillRect(0, 160, 256, 96);
 
-    ctx.fillStyle = 'rgba(255,255,255,0.14)'; ctx.fillRect(0, 0, 512, 66);
-    ctx.fillStyle = 'rgba(0,0,0,0.22)'; ctx.fillRect(0, 386, 512, 126);
+    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    ctx.beginPath();
+    ctx.moveTo(0, 145); ctx.bezierCurveTo(80, 118, 170, 178, 256, 138);
+    ctx.lineTo(256, 188); ctx.lineTo(0, 188); ctx.closePath(); ctx.fill();
 
-    if (b.pl) {
-      ctx.fillStyle = '#d4a853'; ctx.fillRect(22, 18, 178, 32);
-      ctx.fillStyle = '#111'; ctx.font = '800 17px sans-serif'; ctx.textAlign = 'left';
-      ctx.fillText('★ MOHALLA VALUE', 32, 40);
-    }
+    ctx.fillStyle = b.pl ? '#d4a853' : 'rgba(255,255,255,0.16)';
+    ctx.fillRect(0, 0, 256, 30);
+    ctx.fillStyle = b.pl ? '#111' : '#fff';
+    ctx.font = '800 10px -apple-system, sans-serif'; ctx.textAlign = 'left';
+    ctx.fillText(b.pl ? '★ MOHALLA VALUE' : 'AUTHENTIC STOCK', 12, 19);
 
-    // FSSAI Green Veg Mark
-    ctx.fillStyle = '#fff'; ctx.fillRect(438, 18, 46, 46);
-    ctx.strokeStyle = '#15803d'; ctx.lineWidth = 4; ctx.strokeRect(442, 22, 38, 38);
-    ctx.fillStyle = '#15803d'; ctx.beginPath(); ctx.arc(461, 41, 11, 0, Math.PI * 2); ctx.fill();
+    // FSSAI Green Veg Dot
+    ctx.fillStyle = '#fff'; ctx.fillRect(222, 5, 22, 22);
+    ctx.strokeStyle = '#15803d'; ctx.lineWidth = 2; ctx.strokeRect(224, 7, 18, 18);
+    ctx.fillStyle = '#15803d'; ctx.beginPath(); ctx.arc(233, 16, 5, 0, Math.PI * 2); ctx.fill();
 
-    // Brand Title + Subtitle
+    ctx.fillStyle = 'rgba(0,0,0,0.22)'; ctx.fillRect(14, 58, 228, 52);
     ctx.fillStyle = b.fg; ctx.textAlign = 'center';
-    ctx.font = '900 54px -apple-system, sans-serif'; ctx.fillText(b.name, 256, 200, 460);
-    ctx.fillStyle = '#fff'; ctx.font = '600 30px -apple-system, sans-serif'; ctx.fillText(b.sub, 256, 262, 450);
+    ctx.font = '900 29px -apple-system, sans-serif'; ctx.fillText(b.name, 128, 94, 215);
 
-    // MRP + Barcode
-    ctx.fillStyle = '#fde047'; ctx.font = '900 42px sans-serif'; ctx.textAlign = 'left'; ctx.fillText('₹' + b.price, 30, 462);
-    ctx.fillStyle = 'rgba(255,255,255,0.82)'; ctx.font = '600 19px sans-serif'; ctx.fillText('MRP (Incl. taxes)', 30, 492);
-    ctx.fillStyle = '#fff'; ctx.fillRect(326, 414, 158, 76); ctx.fillStyle = '#111';
-    for (let bx = 336; bx < 474; bx += 7) ctx.fillRect(bx, 422, ((bx * 13) % 4) + 1.5, 52);
-    ctx.font = '700 12px monospace'; ctx.textAlign = 'center'; ctx.fillText('8901234 567890', 405, 486);
+    ctx.fillStyle = '#ffffff'; ctx.font = '700 16px -apple-system, sans-serif';
+    ctx.fillText(b.sub, 128, 134, 225);
+
+    ctx.fillStyle = 'rgba(255,255,255,0.92)'; ctx.fillRect(78, 148, 100, 20);
+    ctx.fillStyle = '#111827'; ctx.font = '800 11px sans-serif'; ctx.fillText(b.unit, 128, 162);
+
+    ctx.fillStyle = 'rgba(0,0,0,0.34)'; ctx.fillRect(0, 196, 256, 60);
+    ctx.fillStyle = '#fde047'; ctx.font = '900 22px sans-serif'; ctx.textAlign = 'left';
+    ctx.fillText('₹' + b.price, 14, 228);
+    ctx.fillStyle = 'rgba(255,255,255,0.82)'; ctx.font = '600 9px sans-serif';
+    ctx.fillText('MRP Incl. taxes', 14, 244);
+
+    ctx.fillStyle = '#fff'; ctx.fillRect(164, 206, 78, 40);
+    ctx.fillStyle = '#111';
+    for (let bx = 170; bx < 236; bx += 4) ctx.fillRect(bx, 210, ((bx * 7) % 2) + 1, 28);
 
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
 
-    brandMatCache[ck] = shiny
-      ? new THREE.MeshPhysicalMaterial({ map: tex, roughness: 0.2, metalness: 0.08, clearcoat: 0.6, clearcoatRoughness: 0.16 })
-      : new THREE.MeshStandardMaterial({ map: tex, roughness: 0.4, metalness: 0.06 });
-    return brandMatCache[ck];
+    const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.36, metalness: 0.05 });
+
+    // Auto-swap with a real photo if uploaded to ./images/products/<key>.jpg
+    texLoader.load(
+      `./images/products/${key}.jpg`,
+      realTex => {
+        realTex.colorSpace = THREE.SRGBColorSpace;
+        realTex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+        mat.map = realTex;
+        mat.needsUpdate = true;
+      },
+      undefined,
+      () => {}
+    );
+
+    labelMatCache[key] = mat;
+    return mat;
   }
 
-  // Contoured Beveled Geometries
-  const bottleBodyGeo = new THREE.LatheGeometry([
-    new THREE.Vector2(0.01, 0), new THREE.Vector2(0.15, 0.02), new THREE.Vector2(0.16, 0.48),
-    new THREE.Vector2(0.13, 0.65), new THREE.Vector2(0.065, 0.78), new THREE.Vector2(0.065, 0.85), new THREE.Vector2(0.01, 0.86)
-  ], 18);
-  const oilBodyGeo = new THREE.LatheGeometry([
-    new THREE.Vector2(0.01, 0), new THREE.Vector2(0.18, 0.02), new THREE.Vector2(0.19, 0.58),
-    new THREE.Vector2(0.12, 0.75), new THREE.Vector2(0.072, 0.84), new THREE.Vector2(0.01, 0.85)
-  ], 18);
-  const bottleCapGeo = new THREE.CylinderGeometry(0.068, 0.068, 0.09, 14);
-  const jarBodyGeo = new THREE.CylinderGeometry(0.17, 0.16, 0.46, 18);
-  const jarLidGeo = new THREE.CylinderGeometry(0.16, 0.16, 0.09, 18);
-  const dahiGeo = new THREE.CylinderGeometry(0.19, 0.14, 0.34, 18);
-  const dahiLidGeo = new THREE.CylinderGeometry(0.20, 0.20, 0.04, 18);
-  const sackGeo = new THREE.SphereGeometry(0.32, 16, 12);
-  const sackFoldGeo = new RoundedBoxGeometry(0.56, 0.08, 0.12, 2, 0.02);
-  const foilBodyGeo = new RoundedBoxGeometry(0.34, 0.50, 0.16, 3, 0.03);
-  const foilCrimpGeo = new THREE.BoxGeometry(0.35, 0.045, 0.04);
-  const cartonGeo = new RoundedBoxGeometry(0.38, 0.58, 0.24, 2, 0.02);
-  const tetraGeo = new RoundedBoxGeometry(0.24, 0.64, 0.24, 2, 0.015);
-  const tetraCapGeo = new THREE.CylinderGeometry(0.04, 0.04, 0.06, 10);
-  const shampooGeo = new THREE.CylinderGeometry(0.11, 0.14, 0.58, 14);
-  const shampooCapGeo = new THREE.CylinderGeometry(0.08, 0.10, 0.10, 14);
-
-  function buildProductMeshGroup(type, brandKey) {
+  function makeBoxMaterials(brandKey) {
+    if (boxMatArrayCache[brandKey]) return boxMatArrayCache[brandKey];
     const b = BRANDS[brandKey] || BRANDS.mohalla;
-    const mat = getBrandMat(brandKey, type === 'sodaBottle' || type === 'oilBottle' || type === 'jar' || type === 'foilBag');
-    const capMat = getCapMat(b.cap || '#222');
-    const grp = new THREE.Group();
+    const face = getPackMat(brandKey);
+    const side = getSideMat(b.bg);
+    boxMatArrayCache[brandKey] = [side, side, side, side, face, face];
+    return boxMatArrayCache[brandKey];
+  }
 
+  // Tapered stand-up pouch (retains 6 material groups so front/back packshot prints cleanly in 1 draw call!)
+  function createStandUpPouchGeo(w, h, d, topTaper = 0.28) {
+    const geo = new THREE.BoxGeometry(w, h, d, 1, 4, 1);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i);
+      const t = (y + h / 2) / h;
+      const zScale = 1.0 - (1.0 - topTaper) * Math.pow(t, 1.7);
+      pos.setZ(i, pos.getZ(i) * zScale);
+    }
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  // Lightweight Shared Geometries
+  const sodaBodyGeo = new THREE.LatheGeometry([
+    new THREE.Vector2(0.01, 0), new THREE.Vector2(0.145, 0.02), new THREE.Vector2(0.15, 0.50),
+    new THREE.Vector2(0.125, 0.66), new THREE.Vector2(0.055, 0.79), new THREE.Vector2(0.055, 0.86), new THREE.Vector2(0.01, 0.87)
+  ], 12);
+  const sodaLabelGeo = new THREE.CylinderGeometry(0.153, 0.153, 0.34, 14, 1, true);
+
+  const oilBodyGeo = new THREE.LatheGeometry([
+    new THREE.Vector2(0.01, 0), new THREE.Vector2(0.175, 0.02), new THREE.Vector2(0.18, 0.56),
+    new THREE.Vector2(0.12, 0.74), new THREE.Vector2(0.062, 0.84), new THREE.Vector2(0.01, 0.85)
+  ], 12);
+  const oilLabelGeo = new THREE.CylinderGeometry(0.183, 0.183, 0.38, 14, 1, true);
+  const bottleCapGeo = new THREE.CylinderGeometry(0.062, 0.064, 0.085, 10);
+
+  const jarBodyGeo = new THREE.CylinderGeometry(0.165, 0.158, 0.46, 14);
+  const jarLabelGeo = new THREE.CylinderGeometry(0.168, 0.165, 0.30, 14, 1, true);
+  const jarLidGeo = new THREE.CylinderGeometry(0.155, 0.155, 0.085, 12);
+
+  const dahiGeo = new THREE.CylinderGeometry(0.185, 0.14, 0.34, 14);
+  const dahiLabelGeo = new THREE.CylinderGeometry(0.175, 0.152, 0.22, 14, 1, true);
+  const dahiLidGeo = new THREE.CylinderGeometry(0.195, 0.195, 0.035, 12);
+
+  const sackBodyGeo = createStandUpPouchGeo(0.46, 0.76, 0.26, 0.26);
+  const foilBodyGeo = createStandUpPouchGeo(0.35, 0.52, 0.15, 0.26);
+  const cartonGeo = new THREE.BoxGeometry(0.38, 0.58, 0.22);
+  const tetraGeo = new THREE.BoxGeometry(0.24, 0.64, 0.24);
+  const shampooGeo = new THREE.CylinderGeometry(0.115, 0.135, 0.58, 12);
+  const shampooLabelGeo = new THREE.CylinderGeometry(0.125, 0.134, 0.36, 12, 1, true);
+  const shampooCapGeo = new THREE.CylinderGeometry(0.075, 0.095, 0.10, 10);
+
+  function getPartsForSKU(type, brandKey) {
+    const b = BRANDS[brandKey] || BRANDS.mohalla;
+    const capMat = getCapMat(b.cap || '#222');
     if (type === 'sodaBottle') {
-      grp.add(new THREE.Mesh(bottleBodyGeo, mat));
-      const cap = new THREE.Mesh(bottleCapGeo, capMat); cap.position.y = 0.89; grp.add(cap);
-    } else if (type === 'oilBottle') {
-      grp.add(new THREE.Mesh(oilBodyGeo, mat));
-      const cap = new THREE.Mesh(bottleCapGeo, capMat); cap.position.y = 0.87; grp.add(cap);
-    } else if (type === 'jar') {
-      const m = new THREE.Mesh(jarBodyGeo, mat); m.position.y = 0.23; grp.add(m);
-      const l = new THREE.Mesh(jarLidGeo, capMat); l.position.y = 0.50; grp.add(l);
-    } else if (type === 'dahiCup') {
-      const m = new THREE.Mesh(dahiGeo, mat); m.position.y = 0.17; grp.add(m);
-      const l = new THREE.Mesh(dahiLidGeo, foilSilverMat); l.position.y = 0.35; grp.add(l);
-    } else if (type === 'sack') {
-      const m = new THREE.Mesh(sackGeo, mat); m.scale.set(1.05, 1.32, 0.62); m.position.y = 0.42; grp.add(m);
-      const f = new THREE.Mesh(sackFoldGeo, capMat); f.position.y = 0.84; grp.add(f);
-    } else if (type === 'foilBag') {
-      const m = new THREE.Mesh(foilBodyGeo, mat); m.position.y = 0.28; grp.add(m);
-      const t = new THREE.Mesh(foilCrimpGeo, foilSilverMat); t.position.y = 0.55; grp.add(t);
-      const bo = new THREE.Mesh(foilCrimpGeo, foilSilverMat); bo.position.y = 0.025; grp.add(bo);
-    } else if (type === 'tetra') {
-      const m = new THREE.Mesh(tetraGeo, mat); m.position.y = 0.32; grp.add(m);
-      const c = new THREE.Mesh(tetraCapGeo, capMat); c.position.set(0.05, 0.66, 0.04); grp.add(c);
-    } else if (type === 'shampoo') {
-      const m = new THREE.Mesh(shampooGeo, mat); m.position.y = 0.29; grp.add(m);
-      const c = new THREE.Mesh(shampooCapGeo, capMat); c.position.y = 0.62; grp.add(c);
-    } else if (type === 'fruit') {
+      return [
+        { geo: sodaBodyGeo, mat: getBottleBodyMat(brandKey), oy: 0 },
+        { geo: sodaLabelGeo, mat: getPackMat(brandKey), oy: 0.32, ry: Math.PI },
+        { geo: bottleCapGeo, mat: capMat, oy: 0.89 }
+      ];
+    }
+    if (type === 'oilBottle') {
+      return [
+        { geo: oilBodyGeo, mat: getBottleBodyMat(brandKey), oy: 0 },
+        { geo: oilLabelGeo, mat: getPackMat(brandKey), oy: 0.34, ry: Math.PI },
+        { geo: bottleCapGeo, mat: capMat, oy: 0.87 }
+      ];
+    }
+    if (type === 'jar') {
+      return [
+        { geo: jarBodyGeo, mat: getBottleBodyMat(brandKey), oy: 0.23 },
+        { geo: jarLabelGeo, mat: getPackMat(brandKey), oy: 0.23, ry: Math.PI },
+        { geo: jarLidGeo, mat: capMat, oy: 0.50 }
+      ];
+    }
+    if (type === 'dahiCup') {
+      return [
+        { geo: dahiGeo, mat: getSideMat('#f8fafc'), oy: 0.17 },
+        { geo: dahiLabelGeo, mat: getPackMat(brandKey), oy: 0.17, ry: Math.PI },
+        { geo: dahiLidGeo, mat: foilSilverMat, oy: 0.35 }
+      ];
+    }
+    if (type === 'shampoo') {
+      return [
+        { geo: shampooGeo, mat: getBottleBodyMat(brandKey), oy: 0.29 },
+        { geo: shampooLabelGeo, mat: getPackMat(brandKey), oy: 0.29, ry: Math.PI },
+        { geo: shampooCapGeo, mat: capMat, oy: 0.62 }
+      ];
+    }
+    if (type === 'sack') return [{ geo: sackBodyGeo, mat: makeBoxMaterials(brandKey), oy: 0.38 }];
+    if (type === 'foilBag') return [{ geo: foilBodyGeo, mat: makeBoxMaterials(brandKey), oy: 0.26 }];
+    if (type === 'tetra') return [{ geo: tetraGeo, mat: makeBoxMaterials(brandKey), oy: 0.32 }];
+    return [{ geo: cartonGeo, mat: makeBoxMaterials(brandKey), oy: 0.29 }];
+  }
+
+  // Used for the 360° Studio Inspector preview
+  function buildProductMeshGroup(type, brandKey) {
+    const grp = new THREE.Group();
+    if (type === 'fruit') {
       const m = new THREE.Mesh(new THREE.SphereGeometry(0.25, 16, 14), new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.36 }));
       m.scale.set(1.2, 0.9, 0.9); m.position.y = 0.24; grp.add(m);
       const s = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.02, 0.12, 8), freshStemMat);
       s.position.set(0.22, 0.36, 0); s.rotation.z = -0.5; grp.add(s);
-    } else if (type === 'veg') {
+      return grp;
+    }
+    if (type === 'veg') {
       const m = new THREE.Mesh(new THREE.DodecahedronGeometry(0.26, 1), new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.65 }));
       m.position.y = 0.26; grp.add(m);
-    } else if (type === 'bread') {
+      return grp;
+    }
+    if (type === 'bread') {
       const m = new THREE.Mesh(new THREE.SphereGeometry(0.26, 14, 12), new THREE.MeshStandardMaterial({ color: 0xd99b43, roughness: 0.62 }));
       m.scale.set(1.0, 0.72, 1.5); m.position.y = 0.20; grp.add(m);
-    } else {
-      const m = new THREE.Mesh(cartonGeo, mat); m.position.y = 0.29; grp.add(m);
+      return grp;
+    }
+    for (const part of getPartsForSKU(type, brandKey)) {
+      const m = new THREE.Mesh(part.geo, part.mat);
+      m.position.set(part.ox || 0, part.oy || 0, part.oz || 0);
+      if (part.ry) m.rotation.y = part.ry;
+      grp.add(m);
     }
     return grp;
   }
 
+  // Queue shelf products so finalizeInstances() batches them into InstancedMeshes
+  function addProduct(type, brandKey, x, y, z, rotY = 0, zoneName = 'Store Shelf', shelfTier = 'Eye-Level') {
+    const batchKey = `${type}__${brandKey}`;
+    if (!pendingByBatch.has(batchKey)) pendingByBatch.set(batchKey, { type, brandKey, items: [] });
+    pendingByBatch.get(batchKey).items.push({ x, y, z, rotY, type, brandKey, zoneName, shelfTier });
+  }
+
+  function finalizeInstances() {
+    const parentObj = new THREE.Object3D();
+    const childObj = new THREE.Object3D();
+    parentObj.add(childObj);
+
+    pendingByBatch.forEach(({ type, brandKey, items }) => {
+      const parts = getPartsForSKU(type, brandKey);
+      parts.forEach((part, partIdx) => {
+        const inst = new THREE.InstancedMesh(part.geo, part.mat, items.length);
+        inst.castShadow = false;
+        inst.receiveShadow = false;
+        for (let i = 0; i < items.length; i++) {
+          const it = items[i];
+          parentObj.position.set(it.x, it.y, it.z);
+          parentObj.rotation.set(0, it.rotY, 0);
+          childObj.position.set(part.ox || 0, part.oy || 0, part.oz || 0);
+          childObj.rotation.set(0, part.ry || 0, 0);
+          parentObj.updateMatrixWorld(true);
+          inst.setMatrixAt(i, childObj.matrixWorld);
+        }
+        inst.instanceMatrix.needsUpdate = true;
+        inst.computeBoundingSphere();
+        // Only register primary body InstancedMesh for raycasting (cuts raycast array by 95%!)
+        if (partIdx === 0) {
+          inst.userData.skuList = items;
+          interactiveProducts.push(inst);
+        }
+        scene.add(inst);
+      });
+    });
+    pendingByBatch.clear();
+  }
+
   function registerInteractiveMesh(meshOrGrp, type, brandKey, zoneName, shelfTier) {
-    const skuMeta = { type, brandKey, zoneName, shelfTier, rootGroup: meshOrGrp };
+    const skuMeta = { type, brandKey, zoneName, shelfTier };
     meshOrGrp.userData.sku = skuMeta;
     meshOrGrp.traverse(ch => {
       if (ch.isMesh) {
@@ -150,20 +286,19 @@ export function createProductSystem(scene, renderer, onAddToCart, showToast) {
     });
   }
 
-  function addProduct(type, brandKey, x, y, z, rotY = 0, zoneName = 'Store Shelf', shelfTier = 'Eye-Level') {
-    const grp = buildProductMeshGroup(type, brandKey);
-    grp.position.set(x, y, z);
-    grp.rotation.y = rotY;
-    registerInteractiveMesh(grp, type, brandKey, zoneName, shelfTier);
-    scene.add(grp);
-    return grp;
+  function getSKUFromHit(hit) {
+    if (!hit || !hit.object) return null;
+    if (hit.object.isInstancedMesh && hit.instanceId !== undefined && hit.object.userData.skuList) {
+      return hit.object.userData.skuList[hit.instanceId] || null;
+    }
+    return hit.object.userData.sku || null;
   }
 
-  // Dedicated 360° Studio Inspector Turntable
+  // Dedicated 360° Studio Product Inspector
   const inspCanvas = document.getElementById('inspector-canvas');
   const inspRenderer = new THREE.WebGLRenderer({ canvas: inspCanvas, antialias: true, alpha: true });
   inspRenderer.outputColorSpace = THREE.SRGBColorSpace;
-  inspRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  inspRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
 
   const inspScene = new THREE.Scene();
   const inspCam = new THREE.PerspectiveCamera(36, 1, 0.1, 20);
@@ -174,7 +309,7 @@ export function createProductSystem(scene, renderer, onAddToCart, showToast) {
   const inspRim = new THREE.DirectionalLight(0x93c5fd, 1.0); inspRim.position.set(-2.5, 2, -2.5); inspScene.add(inspRim);
 
   const inspPedestal = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.48, 0.54, 0.08, 32),
+    new THREE.CylinderGeometry(0.48, 0.54, 0.08, 28),
     new THREE.MeshStandardMaterial({ color: 0x1c232b, roughness: 0.3, metalness: 0.55 })
   );
   inspPedestal.position.y = -0.04;
@@ -182,13 +317,13 @@ export function createProductSystem(scene, renderer, onAddToCart, showToast) {
   const inspPivot = new THREE.Group();
   inspScene.add(inspPivot);
 
-  let inspectorOpen = false, currentSKU = null, inspDragging = false, inspLastX = 0, inspRotY = 0.4;
+  let inspectorOpen = false, currentSKU = null, inspDragging = false, inspLastX = 0, inspRotY = 0.25;
   inspCanvas.addEventListener('mousedown', e => { inspDragging = true; inspLastX = e.clientX; });
   window.addEventListener('mouseup', () => { inspDragging = false; });
   window.addEventListener('mousemove', e => { if (inspDragging && inspectorOpen) { inspRotY += (e.clientX - inspLastX) * 0.012; inspLastX = e.clientX; } });
 
   function openInspector(sku) {
-    currentSKU = sku; inspectorOpen = true; inspRotY = 0.35;
+    currentSKU = sku; inspectorOpen = true; inspRotY = 0.25;
     const b = BRANDS[sku.brandKey] || BRANDS.mohalla;
     document.getElementById('insp-badge').textContent = b.pl ? '★ MOHALLA PRIVATE LABEL' : 'NATIONAL BRAND SKU';
     document.getElementById('insp-brand').textContent = b.name;
@@ -257,8 +392,10 @@ export function createProductSystem(scene, renderer, onAddToCart, showToast) {
 
   return {
     addProduct,
+    finalizeInstances,
     registerInteractiveMesh,
     interactiveProducts,
+    getSKUFromHit,
     openInspector,
     closeInspector,
     isInspectorOpen: () => inspectorOpen,
