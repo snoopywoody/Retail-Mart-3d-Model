@@ -760,7 +760,11 @@ function raycastSKU(clientX, clientY) {
   raycaster.setFromCamera(mouseNDC, camera);
   const hits = raycaster.intersectObjects(productSys.interactiveProducts, false);
   if (hits.length > 0 && hits[0].distance < 48) {
-    return hits[0].object.userData.sku || null;
+    const hit = hits[0];
+    if (hit.instanceId !== undefined && hit.object.userData.instanceSKUs) {
+      return hit.object.userData.instanceSKUs[hit.instanceId] || hit.object.userData.sku || null;
+    }
+    return hit.object.userData.sku || null;
   }
   return null;
 }
