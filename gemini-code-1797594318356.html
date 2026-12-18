@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Mohalla Mart 2.0 — 3D Interactive Retail Model</title>
+  <link rel="stylesheet" href="./css/style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <!-- Opening Overlay -->
+  <div id="start-overlay">
+    <div class="start-card">
+      <div class="eyebrow">Site B, Kandivali · 1,200 sq ft Retail Visualization</div>
+      <h1 class="start-title">MOHALLA MART 2.0</h1>
+      <p class="start-sub">
+        Dekho, chuno, bharosa karo. Explore our 1:1 scale 30 × 40 ft neighbourhood supermart,
+        <strong>click any product on any shelf</strong> to inspect it in 360° with live retail margins,
+        or run the Guided Retail Tour.
+      </p>
+      <div class="spec-strip">
+        <div class="spec-metric"><strong>30 × 40 ft</strong><span>1:1 Retail Scale</span></div>
+        <div class="spec-metric"><strong>Rigged .GLB</strong><span>Real 3D Humans</span></div>
+        <div class="spec-metric"><strong>Live POS</strong><span>Cart &amp; Heatmap</span></div>
+      </div>
+      <div class="enter-row">
+        <button class="enter-btn" id="enter-store-btn">Walk Inside Store</button>
+        <button class="enter-btn secondary" id="enter-drone-btn">Bird's-Eye View</button>
+      </div>
+      <div class="start-hints">
+        <span>WASD · Walk</span>
+        <span>Shift · Sprint</span>
+        <span>Click Any SKU · 360° Inspect</span>
+        <span>1 / 2 / 3 · Camera</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main HUD -->
+  <div id="hud">
+    <div id="mission-card" class="hud-glass">
+      <div class="mission-head" id="mission-toggle">
+        <div>
+          <div class="mission-label" id="mission-label">VIP RUN #1</div>
+          <div class="mission-title" id="mission-title">Morning Chai &amp; Fresh</div>
+        </div>
+        <span class="collapse-arrow">▾</span>
+      </div>
+      <div class="mission-body">
+        <ul id="mission-list"></ul>
+        <div class="mission-tip">Click any product on shelves or coolers to inspect in 360° &amp; add to cart.</div>
+      </div>
+    </div>
+
+    <div id="score-pill" class="hud-glass">
+      <div class="score-block">
+        <div class="score-val" id="score-val">0</div>
+        <div class="score-lbl">PTS · BEST <span id="best-val">0</span></div>
+      </div>
+      <div class="divider"></div>
+      <div class="combo-wrap">
+        <div id="combo-val">x1</div>
+        <div class="combo-bar-bg"><div id="combo-bar"></div></div>
+      </div>
+      <div class="divider"></div>
+      <div id="vip-badge">BRONZE</div>
+    </div>
+
+    <div id="top-right">
+      <div class="cam-pill hud-glass">
+        <button class="cam-btn" data-cam="1st">1ST</button>
+        <button class="cam-btn" data-cam="3rd">3RD</button>
+        <button class="cam-btn active" data-cam="drone">DRONE</button>
+      </div>
+      <button id="spec-btn" class="icon-btn hud-glass" title="1-ft Grid & Zone Pins">SPEC</button>
+      <button id="heat-btn" class="icon-btn hud-glass" title="Retail Footfall Heatmap">HEAT</button>
+      <button id="bloom-btn" class="icon-btn hud-glass active" title="Toggle Architectural Bloom">BLOOM</button>
+      <button id="cart-btn" class="icon-btn hud-glass" title="Smart Cart & POS Receipt">🛒 <span class="cart-count" id="cart-count">0</span></button>
+      <button id="glb-btn" class="icon-btn hud-glass" title="Upload Custom .GLB Character">GLB</button>
+      <input type="file" id="glb-input" accept=".glb,.gltf" />
+      <input type="file" id="sku-glb-input" accept=".glb,.gltf" />
+      <button id="audio-btn" class="icon-btn hud-glass" title="Toggle Audio">🔊</button>
+    </div>
+
+    <div id="tour-bar" class="hud-glass">
+      <span class="tour-lbl">RETAIL TOUR</span>
+      <button class="tour-btn" data-tour="entry">1. Entry</button>
+      <button class="tour-btn" data-tour="fresh">2. Fresh F1–F2</button>
+      <button class="tour-btn" data-tour="staples">3. Staples S1</button>
+      <button class="tour-btn" data-tour="cold">4. Cold Wall</button>
+      <button class="tour-btn" data-tour="billing">5. Billing POS</button>
+      <button class="tour-btn" data-tour="overview">Bird's-Eye</button>
+    </div>
+
+    <div id="heat-legend" class="hud-glass">
+      <div class="hl-title">RETAIL FOOTFALL HEATMAP</div>
+      <div class="hl-bar"></div>
+      <div class="hl-row"><span>Low Dwell</span><span>Browse</span><span>High Conversion</span></div>
+      <p class="hl-desc">
+        <strong>F1 Fresh</strong> (62% visit trigger), <strong>C2–C4 Cold Wall</strong> (back anchor), <strong>E1–E2 End-Caps</strong> (+28% velocity lift).
+      </p>
+    </div>
+
+    <div id="subtitle-pill" class="hud-glass">
+      <div class="sub-speaker" id="sub-speaker"></div>
+      <div class="sub-line" id="sub-line"></div>
+    </div>
+
+    <div id="crosshair"></div>
+    <div id="action-prompt" class="hud-glass">
+      <span class="key-cap">E / CLICK</span>
+      <span id="action-text">Pick Item</span>
+    </div>
+    <div id="toast"></div>
+  </div>
+
+  <!-- Hover SKU Tooltip -->
+  <div id="hover-tooltip">
+    <div class="ht-brand" id="ht-brand">BRAND</div>
+    <div class="ht-name" id="ht-name">Product</div>
+    <div class="ht-meta">
+      <span id="ht-mrp">₹0</span>
+      <span id="ht-zone">Zone</span>
+    </div>
+    <div class="ht-cta">Click to inspect 360° &amp; retail margin</div>
+  </div>
+
+  <!-- 360° Studio Product Inspector -->
+  <div id="inspector-backdrop">
+    <div class="inspector-card">
+      <div class="inspector-stage">
+        <div class="stage-badge" id="insp-badge">NATIONAL BRAND</div>
+        <canvas id="inspector-canvas"></canvas>
+        <div class="stage-hint">Drag to rotate 360°</div>
+      </div>
+      <div class="inspector-info">
+        <div>
+          <div class="insp-top">
+            <div>
+              <div class="insp-brand" id="insp-brand">BRAND</div>
+              <div class="insp-title" id="insp-title">Product</div>
+            </div>
+            <button class="insp-close" id="insp-close">✕</button>
+          </div>
+          <div class="insp-price-row">
+            <span class="insp-mrp" id="insp-mrp">₹0</span>
+            <span class="insp-unit" id="insp-unit">Unit price</span>
+          </div>
+        </div>
+        <div class="retail-grid">
+          <div class="rg-box"><div class="rg-lbl">Store Zone</div><div class="rg-val" id="insp-zone">—</div></div>
+          <div class="rg-box"><div class="rg-lbl">Gross Margin</div><div class="rg-val" id="insp-margin">—</div></div>
+          <div class="rg-box"><div class="rg-lbl">Planogram Tier</div><div class="rg-val" id="insp-tier">—</div></div>
+          <div class="rg-box"><div class="rg-lbl">Category Role</div><div class="rg-val" id="insp-role">—</div></div>
+        </div>
+        <div class="insp-strategy" id="insp-strategy">Strategy note</div>
+        <div class="insp-btn-row">
+          <button class="enter-btn" id="insp-add-cart">+ Add to Cart</button>
+          <button class="enter-btn secondary" id="insp-swap-glb" style="flex:0.72">Load .GLB</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Smart Cart & POS Receipt Drawer -->
+  <div id="cart-drawer">
+    <div class="cart-head">
+      <h3>🛒 MOHALLA SMART CART</h3>
+      <button class="insp-close" id="cart-close">✕</button>
+    </div>
+    <div id="cart-items">
+      <div class="cart-empty">Your basket is empty.<br><br>Click any product on shelves, coolers, produce crates, or bakery rack to inspect and add it.</div>
+    </div>
+    <div class="cart-foot">
+      <div class="bill-line"><span>Items Subtotal</span><span id="bill-sub">₹0</span></div>
+      <div class="bill-line savings"><span>Mohalla Parivar Club (3% Off)</span><span id="bill-disc">-₹0</span></div>
+      <div class="bill-line"><span>Est. Blended Store Margin</span><span id="bill-margin" style="color:var(--brass)">0%</span></div>
+      <div class="bill-line total"><span>Net Payable (Incl. GST)</span><span id="bill-total">₹0</span></div>
+      <button class="enter-btn" id="pos-checkout-btn" style="width:100%;margin-top:10px">Complete POS Checkout</button>
+      <div id="receipt-box"></div>
+    </div>
+  </div>
+
+  <div id="spec-layer"></div>
+  <div id="float-layer"></div>
+
+  <div id="touch-controls">
+    <div id="joy-zone"><div id="joy-knob"></div></div>
+    <div class="touch-btns">
+      <button class="t-btn" id="t-jump">JUMP</button>
+      <button class="t-btn" id="t-grab">PICK</button>
+    </div>
+  </div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
